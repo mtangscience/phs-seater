@@ -103,6 +103,23 @@ main{--active-tc:#2f6fde;background:var(--panel);margin:0 16px 16px;border:1px s
 .tray{display:flex;flex-wrap:wrap;gap:6px;min-height:40px;padding:8px;border:1px dashed var(--line);border-radius:8px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:#fff;cursor:pointer;font-size:12.5px}
 .chip.selected{outline:2px solid var(--accent)}
+.rostercard{position:sticky;top:12px;z-index:3}
+.rostercard.dropback{outline:2px dashed var(--accent);outline-offset:2px}
+.rlist{max-height:min(52vh,460px);overflow:auto;margin:0 -4px;padding:0 4px}
+.rhead{font:600 11px/1 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:10px 2px 6px}
+.rhead:first-child{margin-top:2px}
+.ritem{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:0 0 4px;border:1.5px solid var(--line);border-radius:9px;background:#fff;cursor:grab;font-size:13.5px;user-select:none;-webkit-user-select:none}
+.ritem:hover{border-color:var(--ink)}
+.ritem:active{cursor:grabbing}
+.ritem.selected{outline:3px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.ritem .grip{color:#b8bfcc;font-size:12px}
+.ritem .rn{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ritem .rs{font-size:11px;color:var(--muted);white-space:nowrap;max-width:45%;overflow:hidden;text-overflow:ellipsis}
+.ritem:not(.seated){border-color:#e9b949;background:#fffaeb}
+.ritem:not(.seated) .rs{color:#a15c07}
+.ritem.seated .rn{font-weight:500}
+.rnone{font-size:12.5px;margin:2px 4px 6px}
+body.dragging-stu #chartRoom .seat.empty{outline:2px dashed var(--accent);outline-offset:-3px}
 .issues{font-size:13px}
 .issues li{margin:2px 0}
 table{border-collapse:collapse;width:100%}
@@ -412,13 +429,14 @@ html.locked body>*:not(#gate){display:none!important}
       <div>
         <div class="row noprint">
           <button class="primary editonly" id="genBtn">🔀 Generate new arrangement</button>
-          <button class="editonly" id="clearChartBtn">Clear seats</button>
+          <button class="editonly" id="fillBtn" title="Seat everyone who doesn't have a seat yet, without moving anyone already seated">Fill empty seats</button>
+          <button class="editonly" id="clearChartBtn" title="Empty every seat so you can arrange students yourself">Clear seats</button>
           <button id="printBtn">🖨 Print</button>
           <label class="muted"><input type="checkbox" id="flipView"> Teacher view (front at bottom)</label>
         </div>
         <div class="viewbar noprint" id="viewBar" style="display:none"></div>
         <div class="editbar noprint" id="editBar" style="display:none"></div>
-        <div class="note noprint editonly">Click a student, then click another seat to swap them (or drag and drop). Click 🔒 to keep a student in that seat when you generate again.</div>
+        <div class="note noprint editonly"><b>Two ways to make a chart:</b> click <b>Generate</b> and Seater arranges everyone, or click <b>Clear seats</b> and drag names from the <b>Class roster</b> onto seats yourself. <b>Fill empty seats</b> seats everyone left over without moving anyone you placed. To swap two students, drag one onto the other (or click one, then the other). Click 🔒 to keep a student in that seat when you generate again.</div>
         <div class="legend noprint editonly">
           <span><i class="sw" style="border-color:var(--bad);background:var(--bad-soft)"></i>Keep-apart conflict</span>
           <span><i class="sw" style="border-color:#f79009;background:var(--warn-soft)"></i>Sat here before</span>
@@ -426,16 +444,18 @@ html.locked body>*:not(#gate){display:none!important}
         </div>
         <div class="print-title" id="printTitle"></div>
         <div id="chartRoom" class="room"></div>
-        <div class="tray-wrap noprint editonly">
-          <h3 style="font-size:14px;margin:12px 0 6px">Students without a seat <span class="muted" id="trayCount"></span></h3>
-          <div class="tray" id="tray"></div>
-        </div>
         <div class="issues-wrap noprint editonly">
           <h3 style="font-size:14px;margin:12px 0 6px">Check</h3>
           <ul class="issues" id="issues"></ul>
         </div>
       </div>
       <aside class="noprint">
+        <div class="card editonly rostercard" id="rosterCard" aria-label="Class roster: drag names onto seats">
+          <h3>Class roster <span class="muted" id="trayCount"></span></h3>
+          <p class="muted" style="font-size:12px;margin:0 0 8px">Drag a name onto a seat, or click a name and then click a seat. Drag a student back here to take them out of their seat.</p>
+          <input type="search" id="rosterFilter" placeholder="Find a student" aria-label="Find a student" style="width:100%;margin-bottom:8px">
+          <div class="rlist" id="tray"></div>
+        </div>
         <div class="card" id="saveCard">
           <h3 id="saveTitle">Save to history</h3>
           <label class="fld">Chart name <input type="text" id="saveName"></label>
@@ -1172,7 +1192,8 @@ function makeSeat(id,mode,opts,ctx){
       else if(rulesFor(c,sid).some(r=>ruleBroken(r,P))){d.classList.add('front-miss');d.title='Not where their seating rule says: '+rulesFor(c,sid).filter(r=>ruleBroken(r,P)).map(r=>ruleText(r,L)).join('; ')}
       else if(n) d.classList.add('repeat');
       d.draggable=true;
-      d.ondragstart=e=>e.dataTransfer.setData('text/plain','seat:'+id);
+      d.ondragstart=e=>{rosterDrag=false;e.dataTransfer.setData('text/plain','seat:'+id);document.body.classList.add('dragging-stu')};
+      d.ondragend=()=>document.body.classList.remove('dragging-stu');
       d.querySelector('.lock').onclick=e=>{e.stopPropagation();c.locks[id]=!c.locks[id];save();renderChart()};
     } else {d.classList.add('empty');d.innerHTML+='<span class="tag">empty</span>'}
     if(selected&&selected.type==='seat'&&selected.id===id) d.classList.add('selected');
@@ -1443,6 +1464,50 @@ function moveTo(src,target){
   selected=null;save();renderChart();
 }
 function unseat(seatId){const c=C();delete c.current[seatId];delete c.locks[seatId];selected=null;save();renderChart()}
+// Class roster panel (Seating Chart tab): every student, students without a seat first; drag a name onto a seat
+function renderRosterPanel(c){
+  const seatOf={};for(const [k,v] of Object.entries(c.current))seatOf[v]=k;
+  const q=($('rosterFilter').value||'').trim().toLowerCase();
+  const byName=(a,b)=>fmtName(a).localeCompare(fmtName(b));
+  const un=c.students.filter(s=>!seatOf[s.id]).sort(byName),sat=c.students.filter(s=>seatOf[s.id]).sort(byName);
+  $('trayCount').textContent=c.students.length?`(${sat.length} of ${c.students.length} seated)`:'';
+  const tray=$('tray');tray.innerHTML='';
+  const item=s=>{const sid=seatOf[s.id],b=document.createElement('button');b.type='button';b.className='ritem'+(sid?' seated':'');b.draggable=true;
+    b.innerHTML=`<span class="grip" aria-hidden="true">⠿</span><span class="rn">${esc(fmtName(s))}</span><span class="rs">${sid?esc(seatLabel(sid)):'no seat'}</span>`;
+    b.setAttribute('aria-label',`${fmtName(s)}, ${sid?'seated at '+seatLabel(sid):'no seat'}. Press to pick, then click a seat.`);
+    const isSel=selected&&((selected.type==='stu'&&selected.id===s.id)||(selected.type==='seat'&&selected.id===sid));
+    if(isSel)b.classList.add('selected');b.setAttribute('aria-pressed',!!isSel);
+    // a seated student is dragged as their seat, so dropping on someone swaps them
+    b.ondragstart=e=>{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',sid?'seat:'+sid:'stu:'+s.id);rosterDrag=true;document.body.classList.add('dragging-stu')};
+    b.ondragend=()=>{rosterDrag=false;document.body.classList.remove('dragging-stu')};
+    b.onclick=()=>{selected=isSel?null:sid?{type:'seat',id:sid}:{type:'stu',id:s.id};renderChart();
+      if(selected)setStatus(`Now click a seat for ${fmtName(s)}`)};
+    return b};
+  const head=t=>{const h=document.createElement('div');h.className='rhead';h.textContent=t;tray.appendChild(h)};
+  const show=list=>list.filter(s=>!q||fmtName(s).toLowerCase().includes(q));
+  if(!c.students.length)tray.innerHTML='<p class="muted" style="margin:4px">No students yet. Add them in Roster &amp; Import.</p>';
+  else{const u=show(un),s2=show(sat);
+    head(`Need a seat (${un.length})`);
+    if(u.length)u.forEach(s=>tray.appendChild(item(s)));else{const p=document.createElement('p');p.className='muted rnone';p.textContent=un.length?'No matches.':'Everyone has a seat.';tray.appendChild(p)}
+    if(sat.length){head(`Seated (${sat.length})`);s2.forEach(s=>tray.appendChild(item(s)));if(!s2.length){const p=document.createElement('p');p.className='muted rnone';p.textContent='No matches.';tray.appendChild(p)}}}
+  const card=$('rosterCard');
+  card.ondragover=e=>{e.preventDefault();card.classList.add('dropback')};
+  card.ondragleave=e=>{if(!card.contains(e.relatedTarget))card.classList.remove('dropback')};
+  card.ondrop=e=>{e.preventDefault();card.classList.remove('dropback');document.body.classList.remove('dragging-stu');
+    const [t,x]=e.dataTransfer.getData('text/plain').split(':');
+    // a seat dragged from the map is taken out; a name dragged from this list and dropped back here stays put
+    const fromList=rosterDrag;rosterDrag=false;if(t==='seat'&&!fromList)unseat(x)};
+}
+let rosterDrag=false; // true while a name is being dragged from the roster panel
+$('rosterFilter').oninput=()=>renderRosterPanel(C());
+// Fill empty seats: seat everyone without a seat, keeping everyone already seated where they are
+$('fillBtn').onclick=()=>{const c=C();
+  if(!c.layout.type){alert('Set up the room first: choose a classroom type in Room Settings.');return showTab('layout')}
+  if(!c.students.length)return alert('Add students first (Roster & Import tab).');
+  const seated=new Set(Object.values(c.current));if(c.students.every(s=>seated.has(s.id)))return alert('Everyone already has a seat.');
+  const keep={...c.locks};for(const k in c.current)c.locks[k]=true;
+  generate();
+  c.locks={};for(const k in keep)if(keep[k]&&c.current[k])c.locks[k]=true;save();renderChart();setStatus('Filled the empty seats')};
 
 /* ============ Chart tab ============ */
 let viewId=null; // id of a saved chart being looked at in the Seating Chart tab
@@ -1497,19 +1562,7 @@ function renderChart(){
   $('flipView').checked=!!c.layout.flip;
   $('printTitle').textContent=`${c.name} — Seating Chart — ${new Date().toLocaleDateString()}`;
   renderRoom($('chartRoom'),'chart');
-  const seated=new Set(Object.values(c.current));
-  const tray=$('tray');tray.innerHTML='';
-  const un=c.students.filter(s=>!seated.has(s.id));
-  $('trayCount').textContent=`(${un.length})`;
-  un.forEach(s=>{const ch=document.createElement('span');ch.className='chip';ch.textContent=fmtName(s);ch.draggable=true;
-    if(selected&&selected.type==='stu'&&selected.id===s.id)ch.classList.add('selected');
-    ch.ondragstart=e=>e.dataTransfer.setData('text/plain','stu:'+s.id);
-    ch.onclick=()=>{selected=(selected&&selected.id===s.id)?null:{type:'stu',id:s.id};renderChart()};
-    tray.appendChild(ch)});
-  if(!un.length) tray.innerHTML='<span class="muted">Everyone has a seat.</span>';
-  tray.ondragover=e=>e.preventDefault();
-  tray.ondrop=e=>{e.preventDefault();const [t,x]=e.dataTransfer.getData('text/plain').split(':');if(t==='seat')unseat(x)};
-  tray.onclick=e=>{if(e.target===tray&&selected&&selected.type==='seat')unseat(selected.id)};
+  renderRosterPanel(c);
   // issues
   const iss=[];const st=stats(c,editingChart(c)?.id);const conf=findConflicts(c);
   if(!c.students.length) iss.push('No students yet. Add them in <b>Roster &amp; Import</b>.');
